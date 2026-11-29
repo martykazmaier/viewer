@@ -49,12 +49,14 @@ Builds are available for Windows and Linux.
   art is shown when the file has it. Audio-only MP4/WebM files take this path
   too. Requires `ffmpeg.exe` as for video, and a terminal with BBS audio
   (or Windows local mode).
-- **PDF viewer**: pages are drawn with Sixel or ANSI blocks, like images.
-  Left/Right (also PgUp/PgDn, Home/End) move between pages. Full-page rendering
-  uses `pdftoppm`, `mutool`, Ghostscript (`gswin32c`) or ImageMagick, looked
-  up beside `viewer.exe`, in the ffmpeg folder (`-F`), then on the PATH.
-  Without those tools, scanned pages that embed a JPEG/PNG still display, and
-  text PDFs open in the text viewer.
+- **PDF viewer**: pages are rasterized at a readable resolution (about 150 DPI),
+  fitted to the terminal width, and scrolled vertically — not shrunk to fit
+  the whole sheet on one screen. Left/Right change pages; Up/Down and
+  PgUp/PgDn scroll. Full-page rendering uses `pdftoppm`, `mutool`,
+  Ghostscript (`gswin32c`) or ImageMagick, looked up beside `viewer.exe`,
+  in the ffmpeg folder (`-F`), then on the PATH. Without those tools, scanned
+  pages that embed a JPEG/PNG still display, and text PDFs open in the text
+  viewer.
 - **Archive browser**: light-bar file list with size, compression ratio, date
   and time, plus a details screen for each file (full long name, folder,
   sizes, method, CRC-32, attributes, host OS, comments). Files inside archives
@@ -215,10 +217,12 @@ Space, `Q` or Esc to close.
 Enter, `Q` or Esc to close. Playback pauses at the end; `P` starts again
 from the beginning.
 
-**PDF:** Left/Right, Up/Down or PgUp/PgDn for the previous or next page;
-Home/End; `M` to switch between Sixel and ANSI blocks; `B` to change the baud
-rate (ANSI blocks only); `R` to redraw; `I` for PDF details; Enter, `Q` or
-Esc to close. Text-only PDFs use the text viewer keys.
+**PDF:** Up/Down to scroll a line, PgUp/PgDn (also Space, `+` and `-`) to
+scroll a screen (previous/next page at the ends); Left/Right to change page;
+Home/End for the top or bottom of the page (first/last page if already there);
+`M` to switch between Sixel and ANSI blocks; `B` to change the baud rate
+(ANSI blocks only); `R` to redraw; `I` for PDF details; Enter, `Q` or Esc
+to close. Text-only PDFs use the text viewer keys.
 
 **Video:** `P` or Space to pause and resume; Left/Right to jump back or ahead
 (a sixteenth of the video, at least 10 seconds), also while paused; Home to

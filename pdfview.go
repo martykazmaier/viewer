@@ -152,9 +152,29 @@ func decodePDFImage(data []byte, hint string) (image.Image, error) {
 	return flattenWhite(img), nil
 }
 
-func renderPDFPage(tool pdfTool, file string, page, maxEdge int) (image.Image, error) {
-	if maxEdge < 80 {
-		maxEdge = 80
+// pdfSourceWidth is the pixel width we rasterize a page to: twice the
+// terminal width, and at least ~150 DPI on a letter page, so body text
+// stays sharp after scaling to the screen.
+func pdfSourceWidth(bw int) int {
+	return min(max(bw*2, 1275), 2400)
+}
+
+func cropRGBA(img *image.RGBA, y, h int) *image.RGBA {
+	b := img.Bounds()
+	if h <= 0 {
+		h = 1
+	}
+	y = min(max(y, b.Min.Y), max(b.Max.Y-1, b.Min.Y))
+	r := image.Rect(b.Min.X, y, b.Max.X, min(y+h, b.Max.Y))
+	src := img.SubImage(r).(*image.RGBA)
+	dst := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	draw.Draw(dst, dst.Bounds(), src, r.Min, draw.Src)
+	return dst
+}
+
+func renderPDFPage(tool pdfTool, file string, page, width int) (image.Image, error) {
+	if width < 320 {
+		width = 320
 	}
 	dir, err := os.MkdirTemp("", "viewer-pdf-")
 	if err != nil {
@@ -162,25 +182,25 @@ func renderPDFPage(tool pdfTool, file string, page, maxEdge int) (image.Image, e
 	}
 	defer os.RemoveAll(dir)
 	out := filepath.Join(dir, "page.png")
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	dpi := strconv.Itoa(min(max(maxEdge*72/612, 72), 144))
+	dpi := strconv.Itoa(min(max(width*72/612, 150), 200))
 	var cmd *exec.Cmd
 	switch tool.kind {
 	case "pdftoppm":
 		prefix := filepath.Join(dir, "page")
-		cmd = exec.CommandContext(ctx, tool.path, "-png", "-r", dpi, "-f", strconv.Itoa(page), "-l", strconv.Itoa(page),
-			"-singlefile", "-scale-to", strconv.Itoa(maxEdge), file, prefix)
+		cmd = exec.CommandContext(ctx, tool.path, "-png", "-f", strconv.Itoa(page), "-l", strconv.Itoa(page),
+			"-singlefile", "-scale-to-x", strconv.Itoa(width), "-scale-to-y", "-1", file, prefix)
 		out = prefix + ".png"
 	case "mutool":
-		cmd = exec.CommandContext(ctx, tool.path, "draw", "-o", out, "-r", dpi, file, strconv.Itoa(page))
+		cmd = exec.CommandContext(ctx, tool.path, "draw", "-o", out, "-w", strconv.Itoa(width), file, strconv.Itoa(page))
 	case "gs":
 		cmd = exec.CommandContext(ctx, tool.path, "-dSAFER", "-dBATCH", "-dNOPAUSE", "-dQUIET",
 			"-sDEVICE=png16m", "-r"+dpi, "-dFirstPage="+strconv.Itoa(page), "-dLastPage="+strconv.Itoa(page),
-			"-dPDFFitPage", "-g"+strconv.Itoa(maxEdge)+"x"+strconv.Itoa(maxEdge),
 			"-sOutputFile="+out, file)
 	case "magick":
-		cmd = exec.CommandContext(ctx, tool.path, "-density", dpi, fmt.Sprintf("%s[%d]", file, page-1), "-resize", strconv.Itoa(maxEdge)+"x"+strconv.Itoa(maxEdge), out)
+		cmd = exec.CommandContext(ctx, tool.path, "-density", dpi, fmt.Sprintf("%s[%d]", file, page-1),
+			"-resize", strconv.Itoa(width)+"x", out)
 	default:
 		return nil, errors.New("no PDF renderer")
 	}
@@ -289,17 +309,16 @@ func (s *Session) pdfView(name string, r io.ReaderAt, size int64) {
 		return
 	}
 
+	s.detectGraphics()
 	tool := s.findPDFTool()
-	bw, bh, _, _ := s.pixelArea()
-	maxEdge := max(bw, bh)
-	if maxEdge < 320 {
-		maxEdge = 320
-	}
+	useSixel := s.sixel
+	bw, bh, _, ch := s.pixelArea()
+	srcW := pdfSourceWidth(bw)
 
 	var how string
 	tryPage := func(page int) (image.Image, error) {
 		if tool.path != "" {
-			img, err := renderPDFPage(tool, file, page, maxEdge)
+			img, err := renderPDFPage(tool, file, page, srcW)
 			if err == nil {
 				how = tool.kind
 				return img, nil
@@ -335,17 +354,39 @@ func (s *Session) pdfView(name string, r io.ReaderAt, size int64) {
 		return
 	}
 
-	s.detectGraphics()
-	useSixel := s.sixel
 	shown := ""
-	drawPage := func() {
+	scrollY := 0
+	viewH := 0
+	scrollStep := 0
+	var scaled *image.RGBA
+	maxScroll := 0
+	layout := func() {
+		bw, bh, _, ch = s.pixelArea()
+		b := img.Bounds()
+		var dw int
+		if useSixel {
+			dw = max(bw, 1)
+			viewH = max(bh, 1)
+			scrollStep = ch
+		} else {
+			dw = max(s.W, 1)
+			viewH = max((s.H-1)*2, 1)
+			scrollStep = 2
+		}
+		dh := max(int(float64(b.Dy())*float64(dw)/float64(max(b.Dx(), 1))+0.5), 1)
+		scaled = scaleImage(img, dw, dh)
+		maxScroll = max(dh-viewH, 0)
+		scrollY = min(max(scrollY, 0), maxScroll)
+	}
+	drawView := func() {
 		s.Cls()
 		s.flush()
+		view := cropRGBA(scaled, scaled.Bounds().Min.Y+scrollY, viewH)
 		var ok bool
 		if useSixel {
-			ok, shown = s.drawSixel(img, false)
+			ok, shown = s.drawSixel(view, false)
 		} else {
-			ok, shown = s.drawBlocks(img, false)
+			ok, shown = s.drawBlocks(view, false)
 		}
 		if !ok {
 			s.getKey(0)
@@ -366,12 +407,14 @@ func (s *Session) pdfView(name string, r io.ReaderAt, size int64) {
 			s.message(safeText(name), fmt.Sprintf("Cannot display page %d: %v", page, nerr))
 			return true
 		}
-		idx, img = page, next
+		idx, img, scrollY = page, next, 0
+		layout()
 		return true
 	}
+	layout()
 
 	for {
-		drawPage()
+		drawView()
 		for {
 			mode := "Sixel"
 			if useSixel {
@@ -381,8 +424,13 @@ func (s *Session) pdfView(name string, r io.ReaderAt, size int64) {
 			if !useSixel {
 				right = fmt.Sprintf("M=%s B=Baud:%s R=Redraw I=Info Q=Quit ", mode, baudLabel(s.Baud))
 			}
-			left := fmt.Sprintf(" %d/%d %s  %s [%s]", idx, pages, how, safeText(name), shown)
-			s.Bar(s.H, fit(left, max(s.W-2-len(right), 0)), "<-/->=Page "+right, 15, 1)
+			pct := 0
+			if maxScroll > 0 {
+				pct = scrollY * 100 / maxScroll
+			}
+			left := fmt.Sprintf(" %d/%d %d%% %s  %s [%s]", idx, pages, pct, how, safeText(name), shown)
+			nav := "Up/Dn=Scroll <-/->=Page "
+			s.Bar(s.H, fit(left, max(s.W-2-len(nav)-len(right), 0)), nav+right, 15, 1)
 			s.flush()
 			k := s.waitKey()
 			switch k {
@@ -391,14 +439,47 @@ func (s *Session) pdfView(name string, r io.ReaderAt, size int64) {
 					s.Baud = nextBaud(s.Baud)
 				}
 				continue
-			case kLeft, kUp, kPgUp:
+			case kUp:
+				if scrollY == 0 {
+					continue
+				}
+				scrollY = max(scrollY-scrollStep, 0)
+			case kDown:
+				if scrollY >= maxScroll {
+					continue
+				}
+				scrollY = min(scrollY+scrollStep, maxScroll)
+			case kPgUp, '-':
+				if scrollY > 0 {
+					scrollY = max(scrollY-viewH, 0)
+					break
+				}
 				if idx <= 1 {
 					continue
 				}
 				if !load(idx - 1) {
 					return
 				}
-			case kRight, kDown, kPgDn, ' ', 'n', 'N':
+				scrollY = maxScroll
+			case kPgDn, ' ', '+':
+				if scrollY < maxScroll {
+					scrollY = min(scrollY+viewH, maxScroll)
+					break
+				}
+				if idx >= pages {
+					continue
+				}
+				if !load(idx + 1) {
+					return
+				}
+			case kLeft:
+				if idx <= 1 {
+					continue
+				}
+				if !load(idx - 1) {
+					return
+				}
+			case kRight, 'n', 'N':
 				if idx >= pages {
 					continue
 				}
@@ -406,15 +487,29 @@ func (s *Session) pdfView(name string, r io.ReaderAt, size int64) {
 					return
 				}
 			case kHome:
+				if scrollY > 0 {
+					scrollY = 0
+					break
+				}
 				if !load(1) {
 					return
 				}
 			case kEnd:
+				if scrollY < maxScroll {
+					scrollY = maxScroll
+					break
+				}
 				if !load(pages) {
 					return
 				}
 			case 'm', 'M':
+				frac := 0.0
+				if maxScroll > 0 {
+					frac = float64(scrollY) / float64(maxScroll)
+				}
 				useSixel = !useSixel
+				layout()
+				scrollY = min(max(int(frac*float64(maxScroll)+0.5), 0), maxScroll)
 			case 'r', 'R':
 			case 'i', 'I':
 				s.pdfInfo(name, size, pages, idx, how, tool, useSixel, img)
@@ -436,7 +531,7 @@ func (s *Session) pdfInfo(name string, size int64, pages, page int, how string, 
 	fmt.Fprintf(&sb, "Size:     %s bytes\n", fmtNum(size))
 	if img != nil {
 		b := img.Bounds()
-		fmt.Fprintf(&sb, "Picture:  %dx%d pixels (%s)\n", b.Dx(), b.Dy(), how)
+		fmt.Fprintf(&sb, "Picture:  %dx%d pixels (%s), fit to width\n", b.Dx(), b.Dy(), how)
 	}
 	if tool.path != "" {
 		fmt.Fprintf(&sb, "Renderer: %s, %s\n", tool.kind, tool.path)
