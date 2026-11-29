@@ -42,6 +42,19 @@ Builds are available for Windows and Linux.
   rather than falling behind. Without sound, frames keep the same real-time
   pace.
   Requires `ffmpeg.exe` beside `viewer.exe`, on the PATH, or given with `-F`.
+- **Audio playback**: MP3, WAV, FLAC, OGG/Opus, M4A, AAC and other formats
+  ffmpeg can decode. On SyncTERM, IcyTERM and RGTerm the sound is sent the
+  same way as a video soundtrack (2 minutes at a time as Opus, Vorbis, FLAC
+  or WAV). In Windows local mode it plays through the PC's sound card. Album
+  art is shown when the file has it. Audio-only MP4/WebM files take this path
+  too. Requires `ffmpeg.exe` as for video, and a terminal with BBS audio
+  (or Windows local mode).
+- **PDF viewer**: pages are drawn with Sixel or ANSI blocks, like images.
+  Left/Right (also PgUp/PgDn, Home/End) move between pages. Full-page rendering
+  uses `pdftoppm`, `mutool`, Ghostscript (`gswin32c`) or ImageMagick, looked
+  up beside `viewer.exe`, in the ffmpeg folder (`-F`), then on the PATH.
+  Without those tools, scanned pages that embed a JPEG/PNG still display, and
+  text PDFs open in the text viewer.
 - **Archive browser**: light-bar file list with size, compression ratio, date
   and time, plus a details screen for each file (full long name, folder,
   sizes, method, CRC-32, attributes, host OS, comments). Files inside archives
@@ -196,6 +209,17 @@ Home/End to scroll; `B` to change the baud rate; `Q` or Esc to close.
 the baud rate (ANSI blocks only); `R` to redraw; `I` for image and terminal information; Enter,
 Space, `Q` or Esc to close.
 
+**Audio:** `P` or Space to pause and resume; Left/Right to jump back or ahead
+(a sixteenth of the file, at least 10 seconds); Home to go back to the start;
+`M` to switch artwork between Sixel and ANSI; `R` to redraw; `I` for details;
+Enter, `Q` or Esc to close. Playback pauses at the end; `P` starts again
+from the beginning.
+
+**PDF:** Left/Right, Up/Down or PgUp/PgDn for the previous or next page;
+Home/End; `M` to switch between Sixel and ANSI blocks; `B` to change the baud
+rate (ANSI blocks only); `R` to redraw; `I` for PDF details; Enter, `Q` or
+Esc to close. Text-only PDFs use the text viewer keys.
+
 **Video:** `P` or Space to pause and resume; Left/Right to jump back or ahead
 (a sixteenth of the video, at least 10 seconds), also while paused; Home to
 go back to the start; `A` to turn the sound off or on; `M` to switch between
@@ -253,6 +277,8 @@ the JPEG XL decoder used by the viewer. A copy of jxl-go is kept in
 | `music.go` | ANSI music detection, conversion and playback |
 | `imageview.go` | Image decoding, Sixel encoder and ANSI block renderer |
 | `videoview.go` | Video playback via ffmpeg, synced to SyncTERM APC audio |
+| `audioview.go` | Audio playback via ffmpeg and SyncTERM APC (or the Windows sound card) |
+| `pdfview.go` | PDF pages via pdftoppm/mutool/Ghostscript, embedded images or text |
 | `arcview.go` | Archive light bar and details screen |
 | `archive.go`, `arc_zip.go`, `arc_rar.go`, `arc_dos.go` | Archive readers |
 | `cp437.go`, `textutil.go` | Character set and text helpers |

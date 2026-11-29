@@ -28,6 +28,33 @@ func TestParseProbe(t *testing.T) {
 	if _, err := parseProbe(mp3); err == nil {
 		t.Error("an MP3 with cover art was accepted as video")
 	}
+	au := parseMedia(mp3)
+	if au.acodec != "mp3" || au.vcodec != "" || au.duration != 180 {
+		t.Errorf("audio probe %+v", au)
+	}
+}
+
+func TestIsAudio(t *testing.T) {
+	cases := []struct {
+		name string
+		head string
+		want bool
+	}{
+		{"song.mp3", "", true},
+		{"song.flac", "fLaC", true},
+		{"song.ogg", "OggS", true},
+		{"song.wav", "RIFF\x00\x00\x00\x00WAVEfmt ", true},
+		{"song.m4a", "\x00\x00\x00\x20ftypM4A ", true},
+		{"clip.mp4", "", false},
+		{"movie.ogv", "OggS", false},
+		{"x.bin", "RIFF\x00\x00\x00\x00AVI LIST", false},
+		{"readme.txt", "hello", false},
+	}
+	for _, c := range cases {
+		if got := isAudio(c.name, []byte(c.head)); got != c.want {
+			t.Errorf("isAudio(%q, %q) = %v", c.name, c.head, got)
+		}
+	}
 }
 
 func TestDecodePPM(t *testing.T) {

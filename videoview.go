@@ -93,8 +93,8 @@ var (
 	reAudio    = regexp.MustCompile(`Stream #[^:]+:[^:]*: Audio: (\w+)`)
 )
 
-// parseProbe reads the stream summary ffmpeg prints for "ffmpeg -i file".
-func parseProbe(out string) (videoInfo, error) {
+// parseMedia reads the stream summary ffmpeg prints for "ffmpeg -i file".
+func parseMedia(out string) videoInfo {
 	var vi videoInfo
 	if m := reDuration.FindStringSubmatch(out); m != nil {
 		h, _ := strconv.Atoi(m[1])
@@ -114,15 +114,36 @@ func parseProbe(out string) (videoInfo, error) {
 	if m := reAudio.FindStringSubmatch(out); m != nil {
 		vi.acodec = m[1]
 	}
+	return vi
+}
+
+// parseProbe is parseMedia that requires a video stream (not cover art).
+func parseProbe(out string) (videoInfo, error) {
+	vi := parseMedia(out)
 	if vi.vcodec == "" {
 		return vi, errors.New("no video stream was found")
 	}
 	return vi, nil
 }
 
-func probeVideo(ctx context.Context, ff, file string) (videoInfo, error) {
+func probeMedia(ctx context.Context, ff, file string) (videoInfo, error) {
 	out, _ := exec.CommandContext(ctx, ff, "-nostdin", "-hide_banner", "-i", file).CombinedOutput()
-	return parseProbe(string(out))
+	vi := parseMedia(string(out))
+	if vi.vcodec == "" && vi.acodec == "" {
+		return vi, errors.New("ffmpeg found no audio or video in this file")
+	}
+	return vi, nil
+}
+
+func probeVideo(ctx context.Context, ff, file string) (videoInfo, error) {
+	vi, err := probeMedia(ctx, ff, file)
+	if err != nil {
+		return vi, err
+	}
+	if vi.vcodec == "" {
+		return vi, errors.New("no video stream was found")
+	}
+	return vi, nil
 }
 
 // grabFrame decodes one frame at t seconds, scaled by ffmpeg to fit w x h.
@@ -380,11 +401,15 @@ func (s *Session) videoView(name string, r io.ReaderAt, size int64) {
 	s.Cls()
 	var vi videoInfo
 	var err error
-	if !s.busy("Reading video", func() { vi, err = probeVideo(ctx, ff, file) }) {
+	if !s.busy("Reading media", func() { vi, err = probeMedia(ctx, ff, file) }) {
 		return
 	}
 	if err != nil {
-		s.message(safeText(name), "Cannot preview video: "+err.Error())
+		s.message(safeText(name), "Cannot preview: "+err.Error())
+		return
+	}
+	if vi.vcodec == "" {
+		s.audioPlay(name, ff, file, vi)
 		return
 	}
 	s.detectGraphics()

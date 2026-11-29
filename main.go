@@ -53,7 +53,9 @@ Usage: viewer.exe [options] <file>
 
 Files: text (.txt .nfo .diz ...), ANSI (.ans .asc .ice .mus .ams ...),
 images (JPEG, JPEG XL, PNG, GIF, BMP, TIFF, WebP),
+PDF pages (Sixel/ANSI; needs pdftoppm, mutool or Ghostscript for full pages),
 video (MP4, MKV, WebM, AVI, MOV, WMV, MPEG ... via ffmpeg),
+audio (MP3, WAV, FLAC, OGG, M4A, AAC ... via ffmpeg and SyncTERM audio),
 archives (ZIP and .z??, RAR 4/5, ARJ, LHA/LZH, TAR, plus .gz/.tgz/.bz2 wrappers).
 `
 

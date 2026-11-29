@@ -45,8 +45,16 @@ func viewFile(s *Session, name string, r io.ReaderAt, size int64, depth int) {
 			s.imageView(name, format, data)
 			return
 		}
+		if isPDF(name, head) {
+			s.pdfView(name, r, size)
+			return
+		}
 		if isVideo(name, head) {
 			s.videoView(name, r, size)
+			return
+		}
+		if isAudio(name, head) {
+			s.audioView(name, r, size)
 			return
 		}
 		arc, err := openArchive(name, head, r, size)
