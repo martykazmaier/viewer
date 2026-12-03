@@ -32,6 +32,14 @@ func TestParseProbe(t *testing.T) {
 	if au.acodec != "mp3" || au.vcodec != "" || au.duration != 180 {
 		t.Errorf("audio probe %+v", au)
 	}
+	hevc := "  Duration: 00:24:11.14\n  Stream #0:0(jpn): Video: hevc (Main 10), yuv420p10le(tv, bt709, progressive), 1920x1080 [SAR 1:1 DAR 16:9], 23.98 fps, 23.98 tbr, 1k tbn (default)\n  Stream #0:1(jpn): Audio: aac (LC), 48000 Hz, stereo, fltp (default)\n"
+	vi, err = parseProbe(hevc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vi.vcodec != "hevc" || vi.w != 1920 || vi.h != 1080 || vi.acodec != "aac" {
+		t.Errorf("hevc probe %+v", vi)
+	}
 }
 
 func TestIsAudio(t *testing.T) {
@@ -71,6 +79,22 @@ func TestDecodePPM(t *testing.T) {
 	}
 	if _, err := decodePPM(data[:len(data)-1]); err == nil {
 		t.Error("truncated frame accepted")
+	}
+}
+
+func TestDecodePPM16(t *testing.T) {
+	data := append([]byte("P6\n2 1\n65535\n"),
+		0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0xff, 0xff)
+	img, err := decodePPM(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _, _ := img.At(0, 0).RGBA(); r>>8 != 255 {
+		t.Error("first pixel is not red")
+	}
+	if _, _, b, _ := img.At(1, 0).RGBA(); b>>8 != 255 {
+		t.Error("second pixel is not blue")
 	}
 }
 

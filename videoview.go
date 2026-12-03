@@ -150,7 +150,8 @@ func probeVideo(ctx context.Context, ff, file string) (videoInfo, error) {
 func grabFrame(ctx context.Context, ff, file string, t float64, w, h int) (image.Image, error) {
 	vf := fmt.Sprintf("scale=iw*sar:ih,scale=%d:%d:force_original_aspect_ratio=decrease", w, h)
 	out, err := exec.CommandContext(ctx, ff, "-nostdin", "-v", "error", "-ss", strconv.FormatFloat(t, 'f', 3, 64),
-		"-i", file, "-frames:v", "1", "-an", "-sn", "-vf", vf, "-f", "image2pipe", "-c:v", "ppm", "-").Output()
+		"-i", file, "-frames:v", "1", "-an", "-sn", "-vf", vf, "-pix_fmt", "rgb24",
+		"-f", "image2pipe", "-c:v", "ppm", "-").Output()
 	if err != nil && len(out) == 0 {
 		return nil, fmt.Errorf("ffmpeg could not decode a frame at %s", fmtDur(t))
 	}
@@ -161,8 +162,9 @@ func decodePPM(data []byte) (image.Image, error) {
 	return readPPM(bufio.NewReader(bytes.NewReader(data)))
 }
 
-// readPPM reads one binary (P6) 8-bit PPM; ffmpeg's image2pipe output is a
-// stream of them. io.EOF means the stream ended cleanly between frames.
+// readPPM reads one binary (P6) PPM frame; ffmpeg's image2pipe output is a
+// stream of them. 8-bit and 16-bit samples are accepted. io.EOF means the
+// stream ended cleanly between frames.
 func readPPM(r *bufio.Reader) (image.Image, error) {
 	if _, err := r.Peek(1); err != nil {
 		return nil, io.EOF
@@ -200,17 +202,32 @@ func readPPM(r *bufio.Reader) (image.Image, error) {
 		}
 		i++
 	}
-	w, h := vals[1], vals[2]
-	if vals[3] != 255 || w*h > maxImagePixels {
+	w, h, maxv := vals[1], vals[2], vals[3]
+	if maxv > 65535 || w*h > maxImagePixels {
 		return nil, errors.New("unsupported PPM frame")
+	}
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	scale := func(v int) uint8 { return uint8((v*255 + maxv/2) / maxv) }
+	if maxv > 255 {
+		pix := make([]byte, w*h*6)
+		if _, err := io.ReadFull(r, pix); err != nil {
+			return nil, errors.New("truncated PPM frame")
+		}
+		for p := 0; p < w*h; p++ {
+			o, j := p*6, p*4
+			img.Pix[j] = scale(int(pix[o])<<8 | int(pix[o+1]))
+			img.Pix[j+1] = scale(int(pix[o+2])<<8 | int(pix[o+3]))
+			img.Pix[j+2] = scale(int(pix[o+4])<<8 | int(pix[o+5]))
+			img.Pix[j+3] = 255
+		}
+		return img, nil
 	}
 	pix := make([]byte, w*h*3)
 	if _, err := io.ReadFull(r, pix); err != nil {
 		return nil, errors.New("truncated PPM frame")
 	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for i, j := 0, 0; i < len(pix); i, j = i+3, j+4 {
-		img.Pix[j], img.Pix[j+1], img.Pix[j+2], img.Pix[j+3] = pix[i], pix[i+1], pix[i+2], 255
+		img.Pix[j], img.Pix[j+1], img.Pix[j+2], img.Pix[j+3] = scale(int(pix[i])), scale(int(pix[i+1])), scale(int(pix[i+2])), 255
 	}
 	return img, nil
 }
@@ -241,7 +258,8 @@ func streamFrames(ctx context.Context, ff, file string, start float64, w, h int)
 		defer close(ch)
 		vf := fmt.Sprintf("fps=%d,scale=iw*sar:ih,scale=%d:%d:force_original_aspect_ratio=decrease", playFPS, w, h)
 		cmd := exec.CommandContext(ctx, ff, "-nostdin", "-v", "error", "-ss", strconv.FormatFloat(start, 'f', 3, 64),
-			"-i", file, "-t", strconv.Itoa(segmentLen), "-an", "-sn", "-vf", vf, "-f", "image2pipe", "-c:v", "ppm", "-")
+			"-i", file, "-t", strconv.Itoa(segmentLen), "-an", "-sn", "-vf", vf, "-pix_fmt", "rgb24",
+			"-f", "image2pipe", "-c:v", "ppm", "-")
 		out, err := cmd.StdoutPipe()
 		if err != nil || cmd.Start() != nil {
 			return
